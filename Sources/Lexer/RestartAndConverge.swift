@@ -170,10 +170,7 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
         }
 
         let oldTokens = old.output.tokens
-        let prefixCount = oldTokens.prefix { token in
-            !token.incrementalIsEndOfInput
-                && token.incrementalRange.upperBound < edit.replacedRange.lowerBound
-        }.count
+        let prefixCount = restartIndex(in: oldTokens, at: edit.replacedRange.lowerBound)
         let prefix = oldTokens.prefix(prefixCount)
         let restart = prefix.last?.incrementalEndPosition ?? .start
 
@@ -264,6 +261,24 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
                 reusedSuffixTokenCount: suffixCount,
                 converged: scanned.stoppedForConvergence,
                 incremental: true))
+    }
+
+    /// Significant tokens are in source order, with EOF last when present.
+    /// A token ending exactly at the edit can grow (for example, appending
+    /// a letter to a word), so it must be rescanned along with the edit.
+    private func restartIndex(in tokens: [Token], at offset: Int) -> Int {
+        var lower = tokens.startIndex
+        var upper = tokens.endIndex
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            let token = tokens[middle]
+            if !token.incrementalIsEndOfInput && token.incrementalRange.upperBound < offset {
+                lower = middle + 1
+            } else {
+                upper = middle
+            }
+        }
+        return lower
     }
 
     public mutating func reset() { previous = nil }

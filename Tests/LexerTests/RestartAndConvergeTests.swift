@@ -38,6 +38,24 @@ final class RestartAndConvergeTests: XCTestCase {
         XCTAssertEqual(after.output.tokens[2].id, before.output.tokens[4].id)
     }
 
+    func testRestartAtEveryInsertionBoundaryMatchesFreshScan() {
+        let source = "one two three"
+        for offset in 0...source.utf16.count {
+            var tokenizer = RestartAndConvergeTokenizer(scanner: WordScanner())
+            let original = tokenizer.tokenize(revision: 1, text: source)
+            let edited = (source as NSString).replacingCharacters(
+                in: NSRange(location: offset, length: 0), with: "x")
+            let incremental = tokenizer.tokenize(revision: 2, text: edited, edit: .init(
+                baseRevision: 1, replacedRange: offset..<offset, replacementLength: 1))
+            var reference = RestartAndConvergeTokenizer(scanner: WordScanner())
+            let fresh = reference.tokenize(revision: 2, text: edited)
+            let prefix = original.output.tokens.prefix { !$0.eof && $0.range.upperBound < offset }
+            XCTAssertEqual(incremental.metrics.reusedPrefixTokenCount, prefix.count)
+            XCTAssertEqual(incremental.output.tokens.map(\.text), fresh.output.tokens.map(\.text))
+            XCTAssertEqual(incremental.output.tokens.map(\.range), fresh.output.tokens.map(\.range))
+        }
+    }
+
     func testInconsistentAndSkippedEditsFallBackToFullScan() {
         var tokenizer = RestartAndConvergeTokenizer(scanner: WordScanner())
         _ = tokenizer.tokenize(revision: 4, text: "one two")
