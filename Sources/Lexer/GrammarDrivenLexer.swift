@@ -68,6 +68,8 @@ public enum GrammarDrivenLexerError: Error, Equatable {
 /// equal-length ties. All offsets are UTF-16, matching TextKit, LSP, and the
 /// incremental parsing contracts.
 public struct GrammarDrivenLexer: RestartableLexer {
+    public static let hasOrderedElementRanges = true
+
     private struct Rule: @unchecked Sendable {
         let definition: LexicalRuleDefinition
         let expression: NSRegularExpression?

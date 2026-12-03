@@ -56,6 +56,26 @@ struct GrammarDrivenLexerTests {
             == first.output.tokens.last { $0.kind == "NUMBER" }?.id)
     }
 
+    @Test func retainedElementBoundariesAgreeWithFreshScan() throws {
+        let scanner = try GrammarDrivenLexer(specification: specification)
+        let source = "if /* note */ @ 42 "
+        for offset in 0...source.utf16.count {
+            var tokenizer = RestartAndConvergeTokenizer(scanner: scanner)
+            let original = tokenizer.tokenize(revision: 1, text: source)
+            var edited = source
+            edited.insert("x", at: edited.index(edited.startIndex, offsetBy: offset))
+            let result = tokenizer.tokenize(revision: 2, text: edited, edit: .init(
+                replacedRange: offset..<offset, replacementLength: 1))
+            let fresh = scanner.scan(text: edited, from: .start, revision: 2, shouldStopBefore: nil)
+            #expect(result.output.elements.map(\.range) == fresh.elements.map(\.range))
+            #expect(result.output.elements.map(\.lexeme) == fresh.elements.map(\.lexeme))
+            #expect(result.output.elements.map(\.kind) == fresh.elements.map(\.kind))
+            if offset == 0 {
+                #expect(result.output.elements.last?.id == original.output.elements.last?.id)
+            }
+        }
+    }
+
     @Test func unterminatedDelimitedTriviaProducesBoundedDiagnostic() throws {
         let scanner = try GrammarDrivenLexer(specification: specification)
         let result = scanner.scan(

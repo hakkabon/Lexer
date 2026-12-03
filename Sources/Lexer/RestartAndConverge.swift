@@ -87,11 +87,19 @@ public protocol RestartableLexer: Sendable {
     associatedtype Element: IncrementalLexicalElement
     associatedtype Diagnostic: IncrementalLexicalDiagnostic
 
+    /// True when elements have nonempty, nonoverlapping ranges in source order,
+    /// and each token's corresponding element, if present, starts at the token.
+    static var hasOrderedElementRanges: Bool { get }
+
     /// Scan from a known-normal boundary. Call `shouldStopBefore` before
     /// appending a token so the matching token can be reused with the suffix.
     func scan(text: String, from position: LexicalPosition, revision: UInt64,
               shouldStopBefore: ((Token) -> Bool)?)
         -> RestartableLexicalScan<Token, Element, Diagnostic>
+}
+
+public extension RestartableLexer {
+    static var hasOrderedElementRanges: Bool { false }
 }
 
 public struct IncrementalLexicalOutput<Token: IncrementalLexicalToken,
@@ -170,7 +178,10 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
         }
 
         let oldTokens = old.output.tokens
-        let prefixCount = restartIndex(in: oldTokens, at: edit.replacedRange.lowerBound)
+        // Rescan a token ending exactly at the edit because it can grow.
+        let prefixCount = oldTokens.endOfOrderedPrefix {
+            !$0.incrementalIsEndOfInput && $0.incrementalRange.upperBound < edit.replacedRange.lowerBound
+        }
         let prefix = oldTokens.prefix(prefixCount)
         let restart = prefix.last?.incrementalEndPosition ?? .start
 
@@ -212,19 +223,31 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
         tokens.append(contentsOf: scanned.tokens)
 
         let oldElements = old.output.elements
-        var elements = oldElements.filter { $0.incrementalRange.upperBound <= restart.offset }
+        var elements: [Element]
+        if Scanner.hasOrderedElementRanges {
+            let end = oldElements.endOfOrderedPrefix { $0.incrementalRange.upperBound <= restart.offset }
+            elements = Array(oldElements[..<end])
+        } else {
+            elements = oldElements.filter { $0.incrementalRange.upperBound <= restart.offset }
+        }
         if let oldIndex = convergedOldIndex, let pair = convergencePair {
             for token in oldTokens[oldIndex...] {
                 tokens.append(token.relocated(by: delta, from: pair.old, to: pair.new))
             }
 
-            let anchorID = pair.old.incrementalID
             let oldPosition = pair.old.incrementalPosition
             let newPosition = pair.new.incrementalPosition
             let anchorOffset = pair.old.incrementalRange.lowerBound
-            let elementIndex = oldElements.firstIndex { $0.incrementalTokenID == anchorID }
-                ?? oldElements.firstIndex { $0.incrementalRange.lowerBound >= anchorOffset }
-                ?? oldElements.endIndex
+            let elementIndex: Int
+            if Scanner.hasOrderedElementRanges {
+                // At EOF this returns endIndex when the scanner omits an EOF element.
+                elementIndex = oldElements.endOfOrderedPrefix { $0.incrementalRange.lowerBound < anchorOffset }
+            } else {
+                let anchorID = pair.old.incrementalID
+                elementIndex = oldElements.firstIndex { $0.incrementalTokenID == anchorID }
+                    ?? oldElements.firstIndex { $0.incrementalRange.lowerBound >= anchorOffset }
+                    ?? oldElements.endIndex
+            }
             elements.reserveCapacity(elements.count + scanned.elements.count
                                      + (oldElements.count - elementIndex))
             elements.append(contentsOf: scanned.elements)
@@ -261,24 +284,6 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
                 reusedSuffixTokenCount: suffixCount,
                 converged: scanned.stoppedForConvergence,
                 incremental: true))
-    }
-
-    /// Significant tokens are in source order, with EOF last when present.
-    /// A token ending exactly at the edit can grow (for example, appending
-    /// a letter to a word), so it must be rescanned along with the edit.
-    private func restartIndex(in tokens: [Token], at offset: Int) -> Int {
-        var lower = tokens.startIndex
-        var upper = tokens.endIndex
-        while lower < upper {
-            let middle = lower + (upper - lower) / 2
-            let token = tokens[middle]
-            if !token.incrementalIsEndOfInput && token.incrementalRange.upperBound < offset {
-                lower = middle + 1
-            } else {
-                upper = middle
-            }
-        }
-        return lower
     }
 
     public mutating func reset() { previous = nil }
@@ -326,5 +331,22 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
         return edit.replacedRange.upperBound <= oldLength
             && oldLength - edit.replacedRange.count + edit.replacementLength
                 == newText.utf16.count
+    }
+}
+
+private extension Array {
+    /// Binary search for the first item after the contiguous matching prefix.
+    func endOfOrderedPrefix(where matches: (Element) -> Bool) -> Int {
+        var lower = startIndex
+        var upper = endIndex
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if matches(self[middle]) {
+                lower = middle + 1
+            } else {
+                upper = middle
+            }
+        }
+        return lower
     }
 }
