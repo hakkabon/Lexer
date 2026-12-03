@@ -21,6 +21,23 @@ final class RestartAndConvergeTests: XCTestCase {
         XCTAssertEqual(second.output.tokens[2].id, first.output.tokens[2].id)
     }
 
+    func testConvergenceAcrossRemovedTokensMatchesFreshScan() {
+        // The same word occurs at multiple offsets. After skipping removed
+        // tokens we must retain the ID at the aligned position.
+        let source = "a old same old same tail"
+        let edited = "a new same tail"
+        var tokenizer = RestartAndConvergeTokenizer(scanner: WordScanner())
+        let before = tokenizer.tokenize(revision: 1, text: source)
+        let after = tokenizer.tokenize(revision: 2, text: edited, edit: .init(
+            baseRevision: 1, replacedRange: 2..<14, replacementLength: 3))
+        var reference = RestartAndConvergeTokenizer(scanner: WordScanner())
+        let fresh = reference.tokenize(revision: 2, text: edited)
+        XCTAssertEqual(after.output.tokens.map(\.text), fresh.output.tokens.map(\.text))
+        XCTAssertEqual(after.output.tokens.map(\.range), fresh.output.tokens.map(\.range))
+        XCTAssertEqual(after.output.elements.map(\.position), fresh.output.elements.map(\.position))
+        XCTAssertEqual(after.output.tokens[2].id, before.output.tokens[4].id)
+    }
+
     func testInconsistentAndSkippedEditsFallBackToFullScan() {
         var tokenizer = RestartAndConvergeTokenizer(scanner: WordScanner())
         _ = tokenizer.tokenize(revision: 4, text: "one two")

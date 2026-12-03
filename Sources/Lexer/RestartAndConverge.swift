@@ -179,8 +179,9 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
 
         let delta = edit.replacementLength - edit.replacedRange.count
         let newEditEnd = edit.replacedRange.lowerBound + edit.replacementLength
-        let oldIndexByLocation = Dictionary(uniqueKeysWithValues:
-            oldTokens.enumerated().map { ($0.element.incrementalRange.lowerBound, $0.offset) })
+        // Both streams are ordered by source offset. Each candidate advances
+        // this cursor, so a small edit need not index the entire document.
+        var oldIndex = prefixCount
         var convergedOldIndex: Int?
         var convergencePair: (new: Token, old: Token)?
 
@@ -189,8 +190,12 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
         ) { newToken in
             guard newToken.incrementalRange.lowerBound >= newEditEnd else { return false }
             let oldLocation = newToken.incrementalRange.lowerBound - delta
-            guard let oldIndex = oldIndexByLocation[oldLocation],
-                  oldIndex >= prefixCount else { return false }
+            while oldIndex < oldTokens.count,
+                  oldTokens[oldIndex].incrementalRange.lowerBound < oldLocation {
+                oldIndex += 1
+            }
+            guard oldIndex < oldTokens.count,
+                  oldTokens[oldIndex].incrementalRange.lowerBound == oldLocation else { return false }
             let oldToken = oldTokens[oldIndex]
             guard oldToken.incrementalKind == newToken.incrementalKind,
                   oldToken.incrementalLexeme == newToken.incrementalLexeme else {
