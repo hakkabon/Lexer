@@ -174,7 +174,7 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
             !token.incrementalIsEndOfInput
                 && token.incrementalRange.upperBound < edit.replacedRange.lowerBound
         }.count
-        let prefix = Array(oldTokens.prefix(prefixCount))
+        let prefix = oldTokens.prefix(prefixCount)
         let restart = prefix.last?.incrementalEndPosition ?? .start
 
         let delta = edit.replacementLength - edit.replacedRange.count
@@ -206,30 +206,36 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
             return true
         }
 
-        var tokens = prefix + scanned.tokens
-        let elementPrefix = old.output.elements.filter {
-            $0.incrementalRange.upperBound <= restart.offset
-        }
-        var elements = elementPrefix + scanned.elements
-        var suffix: [Token] = []
+        // Keep one destination buffer per stream. Relocation still runs for
+        // every retained suffix item, including edits that only change lines.
+        let suffixCount = convergedOldIndex.map { oldTokens.count - $0 } ?? 0
+        var tokens: [Token] = []
+        tokens.reserveCapacity(prefixCount + scanned.tokens.count + suffixCount)
+        tokens.append(contentsOf: prefix)
+        tokens.append(contentsOf: scanned.tokens)
+
+        let oldElements = old.output.elements
+        var elements = oldElements.filter { $0.incrementalRange.upperBound <= restart.offset }
         if let oldIndex = convergedOldIndex, let pair = convergencePair {
-            suffix = oldTokens[oldIndex...].map {
-                $0.relocated(by: delta, from: pair.old, to: pair.new)
+            for token in oldTokens[oldIndex...] {
+                tokens.append(token.relocated(by: delta, from: pair.old, to: pair.new))
             }
-            tokens.append(contentsOf: suffix)
-            let elementIndex = old.output.elements.firstIndex(where: {
-                $0.incrementalTokenID == pair.old.incrementalID
-            }) ?? old.output.elements.firstIndex(where: {
-                $0.incrementalRange.lowerBound
-                    >= pair.old.incrementalRange.lowerBound
-            })
-            if let elementIndex {
-                elements.append(contentsOf: old.output.elements[elementIndex...].map {
-                    $0.relocated(by: delta,
-                                 from: pair.old.incrementalPosition,
-                                 to: pair.new.incrementalPosition)
-                })
+
+            let anchorID = pair.old.incrementalID
+            let oldPosition = pair.old.incrementalPosition
+            let newPosition = pair.new.incrementalPosition
+            let anchorOffset = pair.old.incrementalRange.lowerBound
+            let elementIndex = oldElements.firstIndex { $0.incrementalTokenID == anchorID }
+                ?? oldElements.firstIndex { $0.incrementalRange.lowerBound >= anchorOffset }
+                ?? oldElements.endIndex
+            elements.reserveCapacity(elements.count + scanned.elements.count
+                                     + (oldElements.count - elementIndex))
+            elements.append(contentsOf: scanned.elements)
+            for element in oldElements[elementIndex...] {
+                elements.append(element.relocated(by: delta, from: oldPosition, to: newPosition))
             }
+        } else {
+            elements.append(contentsOf: scanned.elements)
         }
 
         let diagnosticPrefix = old.output.diagnostics.filter {
@@ -255,7 +261,7 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
                 scannedUTF16Length: max(0, scanned.scannedEnd - restart.offset),
                 generatedTokenCount: scanned.tokens.count,
                 reusedPrefixTokenCount: prefix.count,
-                reusedSuffixTokenCount: suffix.count,
+                reusedSuffixTokenCount: suffixCount,
                 converged: scanned.stoppedForConvergence,
                 incremental: true))
     }
