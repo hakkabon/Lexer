@@ -114,19 +114,14 @@ public struct GrammarDrivenLexer: RestartableLexer {
     }
 
     public init(grammar: Grammar) throws {
-        try self.init(
-            specification: grammar.lexicalSpecification,
-            grammarFingerprint: grammar.incrementalSemanticFingerprint)
+        try self.init(grammar: grammar, restartPolicy: .tokenBoundary)
     }
 
-    private init(
-        specification: LexicalSpecification,
-        grammarFingerprint: String
-    ) throws {
-        var value = try GrammarDrivenLexer(specification: specification)
-        value = GrammarDrivenLexer(rules: value.rules, grammarFingerprint: grammarFingerprint,
-                                   restartPolicy: value.restartPolicy)
-        self = value
+    public init(grammar: Grammar, restartPolicy: LexicalRestartPolicy) throws {
+        let compiled = try GrammarDrivenLexer(specification: grammar.lexicalSpecification,
+                                              restartPolicy: restartPolicy)
+        self.init(rules: compiled.rules, grammarFingerprint: grammar.incrementalSemanticFingerprint,
+                  restartPolicy: restartPolicy)
     }
 
     private init(rules: [Rule], grammarFingerprint: String?,
@@ -309,7 +304,7 @@ public extension RestartAndConvergeTokenizer where Scanner == GrammarDrivenLexer
         targetGrammar: Grammar
     ) throws -> IncrementalExecutionEvidence {
         let targetFingerprint = targetGrammar.incrementalSemanticFingerprint
-        let newScanner = try GrammarDrivenLexer(grammar: targetGrammar)
+        let newScanner = try GrammarDrivenLexer(grammar: targetGrammar, restartPolicy: scanner.restartPolicy)
         guard scanner.grammarFingerprint == change.sourceFingerprint,
               targetFingerprint == change.targetFingerprint else {
             let removed = replaceScanner(newScanner)

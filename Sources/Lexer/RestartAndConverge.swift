@@ -104,6 +104,10 @@ public enum LexicalRestartPolicy: Sendable, Equatable {
     /// break, which holds for most line-oriented languages (LaTeX, Markdown
     /// inline text, DOT statements).
     case lineStart
+
+    /// Rescan the document when matching can depend on unbounded surrounding
+    /// text. A matching token alone cannot prove that the suffix is reusable.
+    case fullScan
 }
 
 public protocol RestartableLexer: Sendable {
@@ -213,6 +217,8 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
         let reusableEnd: Int
         let strict: Bool
         switch scanner.restartPolicy {
+        case .fullScan:
+            return fullTokenize(revision: revision, text: text)
         case .tokenBoundary:
             // Rescan a token ending exactly at the edit because it can grow.
             reusableEnd = edit.replacedRange.lowerBound

@@ -42,13 +42,31 @@ struct RestartPolicyTests {
         return (stream(result), stream(fresh), result.metrics.reusedPrefixTokenCount)
     }
 
-    @Test func tokenBoundaryRestartMissesATokenThatStartsBeforeTheEdit() throws {
+    @Test func tokenBoundaryRestartRequiresLocalTokenRules() throws {
         let source = "x \\end{abc"
         let end = source.utf16.count
         let outcome = try incremental(.tokenBoundary, source, edit: end..<end, with: "}")
-        withKnownIssue("tokenBoundary cannot see a token that grows backwards over several tokens") {
-            #expect(outcome.incremental == outcome.fresh)
-        }
+        // This grammar deliberately violates tokenBoundary's precondition.
+        // Keep the counterexample alongside the passing lineStart case.
+        #expect(outcome.incremental != outcome.fresh)
+    }
+
+    @Test func unboundedLookaheadCanRequestAFullScan() throws {
+        // Completing the second line changes how the first line tokenizes.
+        let rules = LexicalSpecification(rules: [
+            .init(name: "pair", matcher: .regularExpression("open\nclose"), priority: 0),
+            .init(name: "word", matcher: .regularExpression("[a-z]+"), priority: 1),
+            .init(name: "break", matcher: .literal("\n"), priority: 2),
+        ])
+        let scanner = try GrammarDrivenLexer(specification: rules, restartPolicy: .fullScan)
+        var tokenizer = RestartAndConvergeTokenizer(scanner: scanner)
+        _ = tokenizer.tokenize(revision: 1, text: "open\nclos")
+        let edited = tokenizer.tokenize(revision: 2, text: "open\nclose",
+            edit: .init(baseRevision: 1, replacedRange: 9..<9, replacementLength: 1))
+        var reference = RestartAndConvergeTokenizer(scanner: scanner)
+        #expect(stream(edited) == stream(reference.tokenize(revision: 2, text: "open\nclose")))
+        #expect(edited.output.tokens.first?.kind == "pair")
+        #expect(!edited.metrics.incremental)
     }
 
     @Test func lineStartRestartCatchesIt() throws {

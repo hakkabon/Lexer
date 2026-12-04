@@ -90,13 +90,14 @@ struct GrammarDrivenLexerTests {
         let old = grammar(identifierPattern: "[a-z]+", extraProduction: false)
         let changed = grammar(identifierPattern: "[a-z]+", extraProduction: true)
         var tokenizer = RestartAndConvergeTokenizer(
-            scanner: try GrammarDrivenLexer(grammar: old))
+            scanner: try GrammarDrivenLexer(grammar: old, restartPolicy: .lineStart))
         let initial = tokenizer.tokenize(revision: 1, text: "alpha")
 
         let evidence = try tokenizer.apply(
             grammarChange: old.changeSet(to: changed),
             targetGrammar: changed)
 
+        #expect(tokenizer.scanner.restartPolicy == .lineStart)
         #expect(evidence.strategy == .incremental)
         #expect(evidence.measurements.first { $0.dimension == .tokens }?.reused
             == initial.output.tokens.count)
