@@ -82,6 +82,30 @@ public struct RestartableLexicalScan<Token: IncrementalLexicalToken,
     }
 }
 
+/// How far before an edit an incremental lexer must re-scan.
+///
+/// An old token that ends before an edit is only reusable if scanning from its
+/// start in the new text would produce the same token. That is not implied by
+/// the token ending first: a maximal-munch rule can look past its own lexeme.
+/// Typing the final `}` of `\end{abc` turns the three tokens `\end`, `{`,
+/// `abc` into one token that starts three tokens before the edit.
+public enum LexicalRestartPolicy: Sendable, Equatable {
+    /// Restart after the last token that ended strictly before the edit.
+    ///
+    /// Correct only for scanners whose tokens never depend on text beyond
+    /// their own lexeme, other than a single adjacent growing token.
+    case tokenBoundary
+
+    /// Restart at the start of the line that holds the edit (or, for an edit
+    /// at the start of a line, the previous line, so a line break can also
+    /// grow).
+    ///
+    /// Correct whenever no lexeme and no rule's lookahead crosses a line
+    /// break, which holds for most line-oriented languages (LaTeX, Markdown
+    /// inline text, DOT statements).
+    case lineStart
+}
+
 public protocol RestartableLexer: Sendable {
     associatedtype Token: IncrementalLexicalToken
     associatedtype Element: IncrementalLexicalElement
@@ -96,10 +120,16 @@ public protocol RestartableLexer: Sendable {
     func scan(text: String, from position: LexicalPosition, revision: UInt64,
               shouldStopBefore: ((Token) -> Bool)?)
         -> RestartableLexicalScan<Token, Element, Diagnostic>
+
+    /// Where incremental re-scanning may start. Defaults to `.tokenBoundary`.
+    var restartPolicy: LexicalRestartPolicy { get }
 }
 
 public extension RestartableLexer {
     static var hasOrderedElementRanges: Bool { false }
+
+    /// The conservative-for-existing-scanners default; see `LexicalRestartPolicy`.
+    var restartPolicy: LexicalRestartPolicy { .tokenBoundary }
 }
 
 public struct IncrementalLexicalOutput<Token: IncrementalLexicalToken,
@@ -178,9 +208,23 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
         }
 
         let oldTokens = old.output.tokens
-        // Rescan a token ending exactly at the edit because it can grow.
+        // The text before the edit is identical in the old and new documents,
+        // so the policy's boundary can be found in the new text.
+        let reusableEnd: Int
+        let strict: Bool
+        switch scanner.restartPolicy {
+        case .tokenBoundary:
+            // Rescan a token ending exactly at the edit because it can grow.
+            reusableEnd = edit.replacedRange.lowerBound
+            strict = true
+        case .lineStart:
+            reusableEnd = Self.lineStart(before: edit.replacedRange.lowerBound, in: text)
+            strict = false
+        }
         let prefixCount = oldTokens.endOfOrderedPrefix {
-            !$0.incrementalIsEndOfInput && $0.incrementalRange.upperBound < edit.replacedRange.lowerBound
+            guard !$0.incrementalIsEndOfInput else { return false }
+            return strict ? $0.incrementalRange.upperBound < reusableEnd
+                          : $0.incrementalRange.upperBound <= reusableEnd
         }
         let prefix = oldTokens.prefix(prefixCount)
         let restart = prefix.last?.incrementalEndPosition ?? .start
@@ -323,6 +367,26 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
                 reusedSuffixTokenCount: 0,
                 converged: false,
                 incremental: false))
+    }
+
+    /// The UTF-16 offset of the start of the line containing the character
+    /// before `offset` (offset 0 when there is none).
+    static func lineStart(before offset: Int, in text: String) -> Int {
+        guard offset > 0 else { return 0 }
+        let utf16 = text.utf16
+        guard offset <= utf16.count else { return 0 }
+        var index = utf16.index(utf16.startIndex, offsetBy: offset - 1)
+        var position = offset - 1
+        // `index` is on the character before the edit. Walk back to just
+        // after the previous line break (CR, LF or the CRLF pair).
+        while position > 0 {
+            let previous = utf16.index(before: index)
+            let unit = utf16[previous]
+            if unit == 0x0A || unit == 0x0D { break }
+            index = previous
+            position -= 1
+        }
+        return position
     }
 
     private func isConsistent(edit: IncrementalLexerEdit,

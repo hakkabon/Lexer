@@ -78,9 +78,14 @@ public struct GrammarDrivenLexer: RestartableLexer {
 
     private let rules: [Rule]
     let grammarFingerprint: String?
+    public let restartPolicy: LexicalRestartPolicy
 
-    public init(specification: LexicalSpecification) throws {
+    /// - Parameter restartPolicy: Use `.lineStart` when no rule can match
+    ///   across a line break; see `LexicalRestartPolicy`.
+    public init(specification: LexicalSpecification,
+                restartPolicy: LexicalRestartPolicy = .tokenBoundary) throws {
         grammarFingerprint = nil
+        self.restartPolicy = restartPolicy
         var names = Set<String>()
         var compiled: [Rule] = []
         for (ordinal, definition) in specification.rules.enumerated() {
@@ -119,13 +124,16 @@ public struct GrammarDrivenLexer: RestartableLexer {
         grammarFingerprint: String
     ) throws {
         var value = try GrammarDrivenLexer(specification: specification)
-        value = GrammarDrivenLexer(rules: value.rules, grammarFingerprint: grammarFingerprint)
+        value = GrammarDrivenLexer(rules: value.rules, grammarFingerprint: grammarFingerprint,
+                                   restartPolicy: value.restartPolicy)
         self = value
     }
 
-    private init(rules: [Rule], grammarFingerprint: String?) {
+    private init(rules: [Rule], grammarFingerprint: String?,
+                 restartPolicy: LexicalRestartPolicy) {
         self.rules = rules
         self.grammarFingerprint = grammarFingerprint
+        self.restartPolicy = restartPolicy
     }
 
     public func scan(
