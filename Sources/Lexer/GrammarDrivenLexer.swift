@@ -162,7 +162,7 @@ public struct GrammarDrivenLexer: RestartableLexer {
             guard let (rule, length, unterminated) = selected else {
                 let length = utf16ScalarLength(in: source, at: offset)
                 let range = offset..<(offset + length)
-                let lexeme = source.substring(with: NSRange(location: offset, length: length))
+                let lexeme = ownedLexeme(in: source, range: range)
                 let id = "v\(revision):invalid:\(offset):\(ordinal)"
                 let end = advanced(position, by: lexeme)
                 let token = GrammarLexicalToken(
@@ -186,7 +186,7 @@ public struct GrammarDrivenLexer: RestartableLexer {
             }
 
             let range = offset..<(offset + length)
-            let lexeme = source.substring(with: NSRange(location: offset, length: length))
+            let lexeme = ownedLexeme(in: source, range: range)
             let end = advanced(position, by: lexeme)
             let id = "v\(revision):\(offset):\(ordinal)"
             if rule.definition.channel == .significant {
@@ -229,6 +229,16 @@ public struct GrammarDrivenLexer: RestartableLexer {
         return RestartableLexicalScan(
             tokens: tokens, elements: elements, diagnostics: diagnostics,
             scannedEnd: offset, stoppedForConvergence: false)
+    }
+
+    /// Capture text once for both the token and lossless element. Cocoa
+    /// substrings can retain a foreign representation that downstream parsers
+    /// and renderers would repeatedly decode. Native UTF-8 is shared unchanged
+    /// when restart/convergence retains or relocates these values.
+    private func ownedLexeme(in source: NSString, range: Range<Int>) -> String {
+        var value = source.substring(with: NSRange(range))
+        value.makeContiguousUTF8()
+        return value
     }
 
     private func match(_ rule: Rule, in source: NSString, at offset: Int)

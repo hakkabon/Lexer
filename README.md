@@ -37,6 +37,12 @@ supplies only a `GrammarLexicalProjection`, while Lexer continues to own
 scanning, restart selection, convergence and reuse metrics. PL/0 and Pascal
 both consume this path.
 
+The grammar-driven scanner captures native UTF-8 text once for both tokens and
+lossless elements. Retained/relocated values reuse that representation through
+later parses and projections. This is a storage choice: Unicode spelling, UTF-16
+ranges, positions, diagnostics and stable-ID rules remain unchanged. The Unicode
+relocation test checks exact code units as well as fresh-scan equivalence.
+
 ```
 Lexer-FSA ──┐
             ├──▶ Lexer ──▶ (Earley-Parser, CYK-Parser, LL-Parser, …)

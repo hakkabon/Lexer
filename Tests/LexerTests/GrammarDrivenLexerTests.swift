@@ -1,3 +1,4 @@
+import Foundation
 import Grammar
 import IncrementalParsing
 import Testing
@@ -74,6 +75,38 @@ struct GrammarDrivenLexerTests {
                 #expect(result.output.elements.last?.id == original.output.elements.last?.id)
             }
         }
+    }
+
+    @Test func unicodeLexemesKeepCoordinatesAndIdentityAcrossRelocation() throws {
+        let scanner = try GrammarDrivenLexer(specification: .init(rules: [
+            .init(name: "TEXT", matcher: .regularExpression("[^\\r\\n@]+"), priority: 0),
+            .init(name: "NL", matcher: .regularExpression("\\r\\n|[\\r\\n]"), channel: .trivia, priority: 1)
+        ]), restartPolicy: .lineStart)
+        let source = "é e\u{301} 👩🏽‍💻\r\n漢字@\nend"
+        var tokenizer = RestartAndConvergeTokenizer(scanner: scanner)
+        let original = tokenizer.tokenize(revision: 1, text: source)
+        #expect(original.output.elements.map(\.lexeme).joined().utf8.elementsEqual(source.utf8))
+        for element in original.output.elements {
+            let literal = (source as NSString).substring(with: NSRange(element.range))
+            #expect(element.lexeme.utf16.elementsEqual(literal.utf16))
+        }
+        let prefix = "prefix\n"
+        let changed = tokenizer.tokenize(revision: 2, text: prefix + source,
+            edit: .init(baseRevision: 1, replacedRange: 0..<0, replacementLength: prefix.utf16.count))
+        let fresh = scanner.scan(text: prefix + source, from: .start, revision: 2, shouldStopBefore: nil)
+        #expect(changed.metrics.converged)
+        #expect(changed.metrics.reusedSuffixTokenCount > 0)
+        #expect(changed.output.tokens.count == fresh.tokens.count)
+        for (retained, expected) in zip(changed.output.tokens, fresh.tokens) {
+            #expect(retained.kind == expected.kind)
+            #expect(retained.range == expected.range)
+            #expect(retained.position == expected.position)
+            #expect(retained.endPosition == expected.endPosition)
+            #expect(retained.lexeme.utf8.elementsEqual(expected.lexeme.utf8))
+        }
+        #expect(changed.output.tokens.last?.id == original.output.tokens.last?.id)
+        #expect(changed.output.diagnostics.map(\.range) == fresh.diagnostics.map(\.range))
+        #expect(changed.output.elements.map(\.lexeme).joined().utf16.elementsEqual((prefix + source).utf16))
     }
 
     @Test func unterminatedDelimitedTriviaProducesBoundedDiagnostic() throws {
