@@ -217,3 +217,5 @@ The key public types are:
 ## License
 
 MIT
+
+Implementation and benchmark notes: [Regex input and output assembly](Docs/RegexInputAndAssembly.md).

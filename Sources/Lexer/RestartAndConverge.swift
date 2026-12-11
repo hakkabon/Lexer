@@ -136,6 +136,11 @@ public extension RestartableLexer {
     var restartPolicy: LexicalRestartPolicy { .tokenBoundary }
 }
 
+/// Internal optimization contract for producers owned by this module. Both
+/// diagnostic range bounds are nondecreasing in full and restarted scans.
+/// External scanners retain the conservative path and need no new API.
+protocol SourceOrderedDiagnosticLexer {}
+
 public struct IncrementalLexicalOutput<Token: IncrementalLexicalToken,
                                       Element: IncrementalLexicalElement,
                                       Diagnostic: IncrementalLexicalDiagnostic>: Sendable {
@@ -308,17 +313,35 @@ public struct RestartAndConvergeTokenizer<Scanner: RestartableLexer>: Sendable {
             elements.append(contentsOf: scanned.elements)
         }
 
-        let diagnosticPrefix = old.output.diagnostics.filter {
-            $0.incrementalRange.upperBound <= restart.offset
-        }
-        var diagnostics = diagnosticPrefix + scanned.diagnostics
-        if let pair = convergencePair {
-            diagnostics.append(contentsOf: old.output.diagnostics
-                .filter {
-                    $0.incrementalRange.lowerBound
-                        >= pair.old.incrementalRange.lowerBound
+        let oldDiagnostics = old.output.diagnostics
+        var diagnostics: [Diagnostic]
+        if Scanner.self is SourceOrderedDiagnosticLexer.Type {
+            let prefixEnd = oldDiagnostics.endOfOrderedPrefix {
+                $0.incrementalRange.upperBound <= restart.offset
+            }
+            let suffixStart = convergencePair.map { pair in
+                oldDiagnostics.endOfOrderedPrefix {
+                    $0.incrementalRange.lowerBound < pair.old.incrementalRange.lowerBound
                 }
-                .map { $0.relocated(by: delta) })
+            } ?? oldDiagnostics.endIndex
+            diagnostics = []
+            diagnostics.reserveCapacity(prefixEnd + scanned.diagnostics.count
+                                        + oldDiagnostics.count - suffixStart)
+            diagnostics.append(contentsOf: oldDiagnostics.prefix(prefixEnd))
+            diagnostics.append(contentsOf: scanned.diagnostics)
+            for diagnostic in oldDiagnostics[suffixStart...] {
+                diagnostics.append(diagnostic.relocated(by: delta))
+            }
+        } else {
+            // No ordering assumption for external scanners. Keep their existing
+            // prefix/new/suffix policy, including the original provider order.
+            let prefix = oldDiagnostics.filter { $0.incrementalRange.upperBound <= restart.offset }
+            diagnostics = prefix + scanned.diagnostics
+            if let pair = convergencePair {
+                diagnostics.append(contentsOf: oldDiagnostics
+                    .filter { $0.incrementalRange.lowerBound >= pair.old.incrementalRange.lowerBound }
+                    .map { $0.relocated(by: delta) })
+            }
         }
 
         let output = IncrementalLexicalOutput(

@@ -136,7 +136,13 @@ public struct GrammarDrivenLexer: RestartableLexer {
         shouldStopBefore: ((GrammarLexicalToken) -> Bool)?
     ) -> RestartableLexicalScan<GrammarLexicalToken, GrammarLexicalElement,
                                 GrammarLexicalDiagnostic> {
-        let source = text as NSString
+        // Prepare Foundation's immutable input representation once. Bridging a
+        // native UTF-8 String directly leaves regex ICU callbacks repeatedly
+        // translating UTF-16 offsets through the Swift storage. Keep the full
+        // source so anchors/lookaround retain their existing range semantics.
+        // Restarted scans usually inspect only a short window. Avoid paying for
+        // a full native-input materialization on that incremental path.
+        let source = initial.offset == 0 ? NSString(string: text) : text as NSString
         var offset = initial.offset
         var position = initial
         var tokens: [GrammarLexicalToken] = []
@@ -443,3 +449,7 @@ private func relocate(_ position: LexicalPosition, from old: LexicalPosition,
         ? new.column + position.column - old.column : position.column
     return LexicalPosition(offset: position.offset + delta, line: line, column: column)
 }
+
+// Each scan emits at most one diagnostic per consumed token/trivia range. Both
+// range bounds therefore follow source order, including invalid/unterminated input.
+extension GrammarDrivenLexer: SourceOrderedDiagnosticLexer {}
