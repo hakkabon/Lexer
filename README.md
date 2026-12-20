@@ -226,3 +226,15 @@ The key public types are:
 MIT
 
 Implementation and benchmark notes: [Regex input and output assembly](Docs/RegexInputAndAssembly.md).
+
+### Language-owned token arrays
+
+`TypedTokenStream<Token>` adapts a kit's existing token array to `TokenStream`
+using terminal and UTF-16 range projections. It validates every span for source
+bounds, scalar boundaries and non-overlapping source order. Gaps for trivia and
+zero-width EOF spans are supported. Projections must remain stable for the
+stream lifetime. Terminal projection may throw, preserving deferred lexical errors.
+EOF filtering and eager invalid-token rejection remain caller policies.
+
+PL/0 and Pascal delegate their adapters to this implementation. Source text is
+supplied explicitly; PL/0's legacy source reconstruction stays in its wrapper.

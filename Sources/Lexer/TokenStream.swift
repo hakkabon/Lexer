@@ -12,7 +12,8 @@ import Grammar
 /// The abstract interface a parser (Earley, CYK, LL, LR, RNGLR, GLR, …)
 /// pulls tokens through, regardless of which front end produced them.
 ///
-/// Two front ends satisfy this protocol today:
+/// Built-in adapters satisfy this protocol:
+///  - `TypedTokenStream` projects language-owned tokens with validated UTF-16 spans.
 ///  - `LexerTokenStream` wraps the array a `LexerBuilder`-built DFA `Lexer`
 ///    produces — the fully automated, `GrammarVocabulary`-driven path.
 ///  - `TokenizerStream` wraps the array GrammarTokenizer's hand-written
@@ -31,7 +32,7 @@ import Grammar
 /// cursor) is deliberate. Earley's chart needs `chart[i]`, and GLR/RNGLR fork
 /// parse state at a position and must be able to re-read that same position
 /// from more than one continuation — something a single-pass iterator can't
-/// support once it has advanced past it. Both built-in streams materialize
+/// support once it has advanced past it. The built-in streams retain
 /// their token array eagerly, so this is always safe.
 public protocol TokenStream {
     /// The original source text this stream was scanned from. Used for
