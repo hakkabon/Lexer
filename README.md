@@ -185,6 +185,13 @@ boundary, scans forward from that boundary, and stops when a generated token
 matches the unchanged old suffix. Reused tokens, lossless elements, and lexer
 diagnostics are then relocated while preserving their identities.
 
+`RestartAndConvergeMetrics.incrementalEvidence` converts the run into the shared
+`IncrementalExecutionEvidence` contract. It reports one token dimension:
+reused prefix plus suffix tokens, and generated tokens as rebuilt work. Scanner
+EOF conventions are retained. Strategy follows `incremental`, independently of
+whether the run converged. PL/0 and Pascal use this projection rather than
+maintaining separate evidence arithmetic in their language kits.
+
 Artifact-driven language packages use `GrammarDrivenLexer` and only project
 its generic values into any public typed API they choose to expose. They no
 longer need a private scanner or restart/convergence conformances. The coordinator owns document
